@@ -122,7 +122,7 @@ class TCGABags(WSIBags):
         # if only coordinates are available, extract patches from WSI
         if patches is None:
             attrs = get_attributes(file, group_key)
-            patches = self._extract_patches(wsi, coordinates, attrs)
+            patches = self._extract_patches(wsi, coordinates, **attrs)
 
         augmentation = self.augmentation_map[index]
         bag = augmentation(patches)

@@ -23,8 +23,10 @@ class WSIBags(Dataset):
             target_downsample in downsamples
             and self.level == downsamples.index(target_downsample)
         )
-        
+
         # determine patch extraction parameters
+        if use_existing_level is False:
+            print(f"Target level doesn't exist in levels_downsample, defaulting to 0")
         level = self.level if use_existing_level else 0
         patch_size = kwargs["patch_size"] if use_existing_level else kwargs["patch_size"] * target_downsample
         resize = not use_existing_level

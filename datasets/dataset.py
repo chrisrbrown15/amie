@@ -135,3 +135,61 @@ class TCGABags(WSIBags):
     def __len__(self):
         """ Return the number of samples in the dataset. """
         return len(self.dataset) * len(self.augmentations) 
+
+    def get_valid_coordinates(self, index):
+        """ 
+        Retrieves a list of valid (x, y) coordinates for a given index 
+        without altering the standard __getitem__ output.
+        """
+        sample_idx = index % len(self.dataset)
+        wsi, _ = self.dataset[sample_idx]
+        group_key = str(self.level)
+
+        folder = os.path.join(self.dataset.path, wsi.project, "patches")
+        file = os.path.join(folder, wsi.name + ".h5")
+
+        # Load initial coordinates (and patches if they exist in the h5 file)
+        coordinates, patches = self._load_patches(file, group_key)
+
+        # If patches are already cached in the HDF5 file, 
+        # the coordinates saved alongside them are already valid.
+        if patches is not None:
+            return coordinates
+
+        # If patches are None, we need to read the slide and validate coordinates on the fly
+        attrs = get_attributes(file, group_key)
+        
+        downsamples = [int(ds[0]) for ds in wsi.level_downsamples]
+        target_downsample = attrs["downsample"]
+        use_existing_level = (
+            target_downsample in downsamples
+            and self.level == downsamples.index(target_downsample)
+        )
+        
+        level = self.level if use_existing_level else 0
+        patch_size = attrs["patch_size"] if use_existing_level else attrs["patch_size"] * target_downsample
+        resize = not use_existing_level
+
+        valid_coords = []
+        for (x, y) in coordinates:
+            try:
+                patch = wsi.slide.read_region((x, y), level=level, size=(patch_size, patch_size)).convert("RGB")
+                patch = np.array(patch)
+
+                if resize:
+                    patch = cv2.resize(
+                        patch, 
+                        None, 
+                        fx=(1.0 / target_downsample), 
+                        fy=(1.0 / target_downsample), 
+                        interpolation=cv2.INTER_LANCZOS4
+                    )
+                
+                # Check validity, discard patch but keep the coordinate
+                if is_valid_patch(patch, threshold=0.1):
+                    valid_coords.append((x, y))
+            except Exception as exp:
+                # Silently skip or log as needed
+                continue
+                
+        return np.array(valid_coords)

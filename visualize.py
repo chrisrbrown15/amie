@@ -7,7 +7,7 @@ def get_best_level_for_mpp(wsi, slide_mpp: float, target_mpp: Union[int, float])
     """ Override of the abstract `get_best_level_for_mpp` method for determining the best level for a target MPP."""     
     target_downsample = target_mpp / slide_mpp
     level = wsi.slide.get_best_level_for_downsample(target_downsample)
-    level_downsample = float(wsi.level_downsamples[level])
+    level_downsample = float(wsi.slide.level_downsamples[level])
     level_mpp = slide_mpp * level_downsample
     return level, level_downsample, level_mpp
 
@@ -22,8 +22,8 @@ def get_thumbnail(wsi, slide_mpp: float, target_mpp: float) -> np.ndarray:
     level, _, _ = get_best_level_for_mpp(wsi, slide_mpp, target_mpp)
     level_w, level_h = wsi.level_dimensions[level]
 
-    with wsi:
-        image = wsi.read_region((0, 0), level, (level_w, level_h), return_type="numpy")
+    pil_img = wsi.slide.read_region((0, 0), level, (level_w, level_h))
+    image = np.array(pil_img.convert("RGB"))
 
     # the selected level rarely matches mpp exactly — resize to the precise target
     if (image.shape[1], image.shape[0]) != (target_w, target_h):

@@ -14,8 +14,14 @@ class WSIBags(Dataset):
         self.samples = self.dataset.samples
         self.level = level
 
-    def _extract_patches(self, wsi, coordinates, **kwargs):
-        """ Extract patches from WSI at specified coordinates. """
+    def _read_valid_patches(self, wsi, coordinates, **kwargs):
+        """
+        Read patches from the WSI at the given coordinates and keep only the valid ones.
+
+        Returns `(patches, kept_coordinates)`, where row i of `kept_coordinates` is the
+        (x, y) of `patches[i]`. This is the single place that decides patch validity, so
+        anything that needs coordinates aligned with the model's bag must go through it.
+        """
         # check if the target downsample level exists in the WSI
         downsamples = [int(downsample[0]) for downsample in wsi.level_downsamples]
         target_downsample = kwargs["downsample"]
@@ -32,7 +38,7 @@ class WSIBags(Dataset):
         resize = not use_existing_level
 
         # extract patches
-        patches = []
+        patches, kept_coordinates = [], []
         for (x, y) in coordinates:
             try:
                 patch = wsi.slide.read_region((x, y), level=level, size=(patch_size, patch_size)).convert("RGB")
@@ -40,7 +46,7 @@ class WSIBags(Dataset):
 
                 if resize:
                     patch = cv2.resize(
-                        np.array(patch),
+                        patch,
                         None,
                         fx=(1.0 / target_downsample),
                         fy=(1.0 / target_downsample),
@@ -49,14 +55,21 @@ class WSIBags(Dataset):
 
                 if is_valid_patch(patch, threshold=0.1):
                     patches.append(patch)
+                    kept_coordinates.append((x, y))
             except Exception as exp:
-                print(f"WARNING: Failed to read patch at ({x}, {y}): {exp}")
+                print(f"WARNING: {wsi.name}: failed to read patch at ({x}, {y}): {exp}")
                 continue
 
         if not patches:
             raise RuntimeError(f"no valid patches extracted for slide {wsi.name}")
         patches = np.stack(patches, axis=0)
+        kept_coordinates = np.asarray(kept_coordinates).reshape(-1, 2)
 
+        return patches, kept_coordinates
+
+    def _extract_patches(self, wsi, coordinates, **kwargs):
+        """ Extract valid patches from WSI at specified coordinates. """
+        patches, _ = self._read_valid_patches(wsi, coordinates, **kwargs)
         return patches
 
     def __getitem__(self, index):

@@ -35,13 +35,14 @@ class WSIBags(Dataset):
             print(f"Target level doesn't exist in levels_downsample, defaulting to 0")
         level = self.level if use_existing_level else 0
         patch_size = kwargs["patch_size"] if use_existing_level else kwargs["patch_size"] * target_downsample
+        patch_size = int(round(patch_size))
         resize = not use_existing_level
 
         # extract patches
         patches, kept_coordinates = [], []
         for (x, y) in coordinates:
             try:
-                patch = wsi.slide.read_region((x, y), level=level, size=(patch_size, patch_size)).convert("RGB")
+                patch = wsi.slide.read_region((int(x), int(y)), level=level, size=(patch_size, patch_size)).convert("RGB")
                 patch = np.array(patch)
 
                 if resize:

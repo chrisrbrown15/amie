@@ -13,6 +13,7 @@ class WSIBags(Dataset):
         self.dataset = dataset
         self.samples = self.dataset.samples
         self.level = level
+        self._warned_fallback = set()
 
     def _read_valid_patches(self, wsi, coordinates, **kwargs):
         """
@@ -31,8 +32,12 @@ class WSIBags(Dataset):
         )
 
         # determine patch extraction parameters
-        if use_existing_level is False:
-            print(f"Target level doesn't exist in levels_downsample, defaulting to 0")
+        if not use_existing_level and wsi.name not in self._warned_fallback:
+            print(
+                f"{wsi.name}: downsample {target_downsample} not found at level {self.level}; "
+                f"reading level 0 and resizing"
+            )
+            self._warned_fallback.add(wsi.name)
         level = self.level if use_existing_level else 0
         patch_size = kwargs["patch_size"] if use_existing_level else kwargs["patch_size"] * target_downsample
         patch_size = int(round(patch_size))

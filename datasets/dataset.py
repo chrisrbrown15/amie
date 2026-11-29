@@ -104,6 +104,9 @@ class TCGABags(WSIBags):
             axis=0
         )
 
+        # coordinates of the patches in each sample's bag, filled by __getitem__ (keyed by sample index)
+        self._valid_coordinates = {}
+
     def _load_patches(self, path: str, group_key: str):
         """ Load patches or coordinates from an HDF5 file. """
         if haskey(path, group_key, search_key="patches"):
@@ -118,12 +121,8 @@ class TCGABags(WSIBags):
         else:
             raise KeyError(f"neither 'patches' nor 'coordinates' dataset found in group '{group_key}' of file '{os.path.basename(path)}'")
 
-    def __getitem__(self, index):
-        """ Return the (patches, label) for the given index. """
-        sample_idx = index % len(self.dataset)
-        wsi, label = self.dataset[sample_idx]
-        group_key = str(self.level)
-
+    def _get_patch_file(self, wsi):
+        """ Return the path of the HDF5 patch file for a WSI. """
         folder = os.path.join(self.dataset.path, wsi.project, "patches")
         if not os.path.isdir(folder):
             raise FileNotFoundError(f"patch folder not found: {folder}")
@@ -131,6 +130,12 @@ class TCGABags(WSIBags):
         file = os.path.join(folder, wsi.name + ".h5")
         if not os.path.isfile(file):
             raise FileNotFoundError(f"file '{wsi.name}.h5' not found in {folder}")
+        return file
+
+    def _load_bag(self, wsi):
+        """ Return `(patches, coordinates)` for a WSI, with coordinates aligned row-for-row to patches. """
+        group_key = str(self.level)
+        file = self._get_patch_file(wsi)
 
         # load patches or coordinates from HDF5 file
         coordinates, patches = self._load_patches(file, group_key)
@@ -138,7 +143,17 @@ class TCGABags(WSIBags):
         # if only coordinates are available, extract patches from WSI
         if patches is None:
             attrs = get_attributes(file, group_key)
-            patches = self._extract_patches(wsi, coordinates, **attrs)
+            patches, coordinates = self._read_valid_patches(wsi, coordinates, **attrs)
+
+        return patches, coordinates
+
+    def __getitem__(self, index):
+        """ Return the (patches, label) for the given index. """
+        sample_idx = index % len(self.dataset)
+        wsi, label = self.dataset[sample_idx]
+
+        patches, coordinates = self._load_bag(wsi)
+        self._valid_coordinates[sample_idx] = coordinates
 
         augmentation = self.augmentation_map[index]
         bag = augmentation(patches)
@@ -152,58 +167,18 @@ class TCGABags(WSIBags):
 
     def get_valid_coordinates(self, index):
         """
-        Retrieves a list of valid (x, y) coordinates for a given index
-        without altering the standard __getitem__ output.
+        Return the (x, y) coordinates of the patches in the bag for `index`, in bag order,
+        so they line up with per-patch outputs such as attention scores.
+
+        Uses the coordinates cached by `__getitem__` when available. Otherwise (e.g. it was
+        called before inference, or the DataLoader used `num_workers > 0`, whose worker
+        processes don't share this cache) the slide is read again to recompute them.
         """
         sample_idx = index % len(self.dataset)
+        if sample_idx in self._valid_coordinates:
+            return self._valid_coordinates[sample_idx]
+
         wsi, _ = self.dataset[sample_idx]
-        group_key = str(self.level)
-
-        folder = os.path.join(self.dataset.path, wsi.project, "patches")
-        file = os.path.join(folder, wsi.name + ".h5")
-
-        # Load initial coordinates (and patches if they exist in the h5 file)
-        coordinates, patches = self._load_patches(file, group_key)
-
-        # If patches are already cached in the HDF5 file,
-        # the coordinates saved alongside them are already valid.
-        if patches is not None:
-            return coordinates
-
-        # If patches are None, we need to read the slide and validate coordinates on the fly
-        attrs = get_attributes(file, group_key)
-
-        downsamples = [int(ds[0]) for ds in wsi.level_downsamples]
-        target_downsample = attrs["downsample"]
-        use_existing_level = (
-            target_downsample in downsamples
-            and self.level == downsamples.index(target_downsample)
-        )
-
-        level = self.level if use_existing_level else 0
-        patch_size = attrs["patch_size"] if use_existing_level else attrs["patch_size"] * target_downsample
-        resize = not use_existing_level
-
-        valid_coords = []
-        for (x, y) in coordinates:
-            try:
-                patch = wsi.slide.read_region((x, y), level=level, size=(patch_size, patch_size)).convert("RGB")
-                patch = np.array(patch)
-
-                if resize:
-                    patch = cv2.resize(
-                        patch,
-                        None,
-                        fx=(1.0 / target_downsample),
-                        fy=(1.0 / target_downsample),
-                        interpolation=cv2.INTER_LANCZOS4
-                    )
-
-                # Check validity, discard patch but keep the coordinate
-                if is_valid_patch(patch, threshold=0.1):
-                    valid_coords.append((x, y))
-            except Exception as exp:
-                # Silently skip or log as needed
-                continue
-
-        return np.array(valid_coords)
+        _, coordinates = self._load_bag(wsi)
+        self._valid_coordinates[sample_idx] = coordinates
+        return coordinates
